@@ -4,7 +4,15 @@ Select a video clip. Open **Effect → Add → Motion Mask** or **Attribute → 
 
 The tracker scans both directions over the clip’s time window. Auto compares local CPU and WebGPU matching times on the selection. WebGPU can also be requested directly. A device failure switches matching to the CPU.
 
-Use Play to review the entire range. Report miss pauses playback and reveals the subject. Click its center to correct the track. The correction respects earlier manual anchors. Review gap jumps to an unresolved span. Confirm absence hides the mask throughout the displayed interval, so only use it after checking that whole interval. For a partial absence, correct any visible frames first. Undo correction restores the last edit. Select Reviewed and Apply mask to add an editable effect in one history entry.
+## Review the tracking
+
+Use **Play** to check the full clip. Drag the slider or step one frame at a time with **−1** and **+1**. Amber marks show unresolved spans. **Previous gap** and **Next gap** move between them. The tracker can also drift outside those spans.
+
+- If the mask misses a visible subject, choose **Report miss** during playback or while paused. The frame freezes and the mask disappears. Click the subject’s center to recalculate around that frame. **Cancel** leaves the track unchanged. **Stop tracking** discards an unfinished calculation.
+- If the subject has left the frame, choose **Subject absent**. The initial range covers the current gap, or just the current frame outside a gap. Seek to the first and last absent frames and choose **Set start** and **Set end** respectively. **Play range** previews those frames. **Confirm absence** removes the mask and any manual anchors throughout that inclusive range.
+- **Undo correction** restores up to 20 edits during this session. Corrections respect other manual anchors and confirmed absences.
+
+Resolve every gap, review the full clip, then select **Reviewed** and **Apply mask**. The editor adds one editable effect in one history entry.
 
 The dialog reads the original video via the local media protocol, Mediabunny and WebCodecs. It displays the source before other effects, cropping, flips or composition transforms. No server, token, external browser or model is required. The stored effect uses normalized source coordinates and clip-local Hold keys. Pixi maps the region through the sprite matrix during preview and export. A channel with more than 4096 changes exceeds the resident evaluator limit. Split such clips first.
 

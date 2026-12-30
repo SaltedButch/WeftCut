@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { addEffect, type LayerSummary, type VideoClipView } from '../ipc'
@@ -8,7 +8,8 @@ import { createGpu } from './gpu'
 import { follow } from './tracker'
 import { scan, uncertain, type Engine, type Result } from './review'
 import type { Box, Frame } from './tracker'
-import { openClip } from './source'
+import { useReviewPlayer } from './useReviewPlayer'
+import type { Span } from './review'
 import { maskTracks } from './tracks'
 import './motionMask.css'
 
@@ -45,7 +46,7 @@ type DialogProps = Props & { path: string; close: () => void }
 
 export function MotionMaskDialog(props: DialogProps) {
   const { layer, clip, path } = props
-  const key = [layer.id, layer.t_start_us, layer.t_end_us, clip.src_in_us, path].join(':')
+  const key = [layer.id, layer.t_start_us, layer.t_end_us, clip.src_in_us, props.num, props.den, path].join(':')
   return createPortal(<Editor key={key} {...props} />, document.body)
 }
 
@@ -63,39 +64,52 @@ function Editor({
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(true)
-  const [index, setIndex] = useState(0)
+  const [job, setJob] = useState<'tracking' | 'saving' | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [action, setAction] = useState<'correct' | Span | null>(null)
   const [mode, setMode] = useState('auto')
   const [active, setActive] = useState('')
   const [pad, setPad] = useState(6)
   const [color, setColor] = useState('#111111')
   const [show, setShow] = useState(true)
   const [checked, setChecked] = useState(false)
-  const [playing, setPlaying] = useState(false)
-  const [version, refresh] = useState(0)
   const start = frameIndexRound(layer.t_start_us, num, den)
   const count = frameIndexRound(layer.t_end_us, num, den) - start
   const [times] = useState(() =>
     Array.from({ length: count }, (_, i) => timeUsAtFrame(start + i, num, den) - layer.t_start_us),
   )
-  const [results] = useState<Result[]>(() => Array(count).fill(undefined))
-  const [anchors] = useState(() => new Set<number>())
-  const [source] = useState(() => document.createElement('canvas'))
-  const pixels = source.getContext('2d', { willReadFrequently: true })!
-  const reader = useRef<Awaited<ReturnType<typeof openClip>> | null>(null)
+  const player = useReviewPlayer(path, clip, times, 1000 * den / num, label('decode'))
+  const { index, source, playing, target, seek, pause } = player
+  type Snapshot = { results: Result[]; anchors: Set<number>; seed: number }
+  const [trackState, setTrackState] = useState<Snapshot | null>(null)
+  const [history, setHistory] = useState<Snapshot[]>([])
+  const [scratch] = useState(() => document.createElement('canvas'))
   const origin = useRef<{ x: number; y: number } | null>(null)
-  const stop = useRef(false)
-  const history = useRef<{ results: Result[]; anchors: number[] } | null>(null)
-  const gaps = busy ? [] : uncertain(results)
+  const cancelled = useRef(false)
+  const gaps = useMemo(() => trackState ? uncertain(trackState.results) : [], [trackState])
   const gap = gaps.find((g) => index >= g.from && index <= g.to)
-  const complete = !results.includes(undefined)
-  const selected = results.find((r): r is Box => !!r && r !== 'absent')
+  const selected = useMemo(() => trackState?.results.find((r): r is Box => !!r && r !== 'absent'), [trackState])
+  const busy = !player.ready || !!job
+  const locked = busy || target !== null
+  const correcting = action === 'correct'
+  const range = action && action !== 'correct' ? action : null
+  const canDraw = !locked && !playing && (!trackState || correcting)
+  const canApply = !locked && !playing && !action && !gaps.length && !!selected
+  const current = trackState?.results[index]
+
+  function commit(next: Snapshot) {
+    if (trackState) setHistory((prev) => [...prev.slice(-19), trackState])
+    setTrackState(next)
+    setAction(null)
+    setChecked(false)
+    setError('')
+  }
 
   function paint(i: number, outline?: Box) {
     const ctx = canvas.current?.getContext('2d')
     if (!ctx) return
     ctx.drawImage(source, 0, 0)
-    const b = outline ?? results[i]
+    const b = outline ?? (correcting ? null : trackState?.results[i])
     if (!b || b === 'absent') return
     if (show && !outline) {
       const x = Math.max(0, Math.min(source.width - b.width - 2 * pad, b.x - pad))
@@ -106,15 +120,14 @@ function Editor({
     ctx.strokeStyle = '#67ffca'
     ctx.strokeRect(b.x, b.y, b.width, b.height)
   }
-  async function display(i: number, direction = 1) {
-    const image = await reader.current!.read(i, direction)
-    if (!canvas.current) return
-    pixels.drawImage(image, 0, 0)
-    setIndex(i)
-    paint(i)
-  }
-  function gray(): Frame {
+  function gray(image: CanvasImageSource): Frame {
     const { width, height } = source
+    if (scratch.width !== width || scratch.height !== height) {
+      scratch.width = width
+      scratch.height = height
+    }
+    const pixels = scratch.getContext('2d', { willReadFrequently: true })!
+    pixels.drawImage(image, 0, 0)
     const data = pixels.getImageData(0, 0, width, height).data
     const out = new Uint8Array(width * height)
     for (let j = 0; j < out.length; j++)
@@ -122,53 +135,44 @@ function Editor({
     return { width, height, pixels: out }
   }
   useEffect(() => {
-    const ctrl = new AbortController()
-    dialog.current!.showModal()
-    void openClip(path, clip, times, ctrl.signal)
-      .then(async (r) => {
-        if (ctrl.signal.aborted) return
-        reader.current = r
-        canvas.current!.width = source.width = r.width
-        canvas.current!.height = source.height = r.height
-        await display(0)
-        setBusy(false)
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setError(label('decode'))
-      })
+    const element = dialog.current!
+    element.showModal()
     return () => {
-      stop.current = true
-      ctrl.abort()
-      dialog.current?.close()
+      cancelled.current = true
+      element.close()
     }
   }, [])
-  useEffect(() => {
-    if (!busy) paint(index)
-  }, [show, color, pad, index, version, busy])
-  async function run(fn: () => Promise<void>) {
-    if (busy) return
-    setBusy(true)
+  useLayoutEffect(() => {
+    if (!player.ready || !canvas.current) return
+    if (canvas.current.width !== source.width || canvas.current.height !== source.height) {
+      canvas.current.width = source.width
+      canvas.current.height = source.height
+    }
+    paint(index)
+  }, [player.ready, show, color, pad, index, trackState, correcting, job])
+
+  async function run(kind: 'tracking' | 'saving', fn: () => Promise<void>) {
+    if (locked) return
+    setJob(kind)
     setError('')
-    stop.current = false
+    cancelled.current = false
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (!cancelled.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
-      setPlaying(false)
-      refresh((v) => v + 1)
+      setJob(null)
     }
   }
-  function save() {
-    history.current = { results: results.slice(), anchors: [...anchors] }
-    setChecked(false)
-  }
+
   async function track(box: Box) {
-    save()
+    // Keep the reviewed frame and the last accepted track intact until completion.
+    const results: Result[] = trackState?.results.slice() ?? Array(count).fill(undefined)
+    const anchors = new Set(trackState?.anchors)
+    setProgress(index)
     const engine: Engine = { onFailure: () => setActive('CPU') }
     let device: Awaited<ReturnType<typeof createGpu>> | undefined
-    const first = gray()
+    const first = gray(source)
     if (mode !== 'cpu') {
       try {
         device = await createGpu()
@@ -188,16 +192,20 @@ function Editor({
     }
     setActive(engine.gpu ? 'WebGPU' : 'CPU')
     try {
-      const iterator = scan(results, anchors, index, first, box, complete, engine)
+      const iterator = scan(results, anchors, index, first, box, !!trackState, engine)
       let step = await iterator.next()
-      while (!step.done && canvas.current) {
+      while (!step.done && !cancelled.current) {
         const { i, direction } = step.value
-        await display(i, direction)
-        step = await iterator.next(gray())
-        paint(i)
-        if (i % 8 === 0) await new Promise((r) => setTimeout(r, 0))
+        const frame = await player.read(i, direction)
+        if (cancelled.current) return
+        step = await iterator.next(gray(frame))
+        if (i % 8 === 0) {
+          setProgress(i)
+          await new Promise((r) => setTimeout(r, 0))
+        }
       }
-      if (canvas.current) await display(index)
+      if (cancelled.current) return
+      commit({ results, anchors, seed: index })
       setShow(true)
     } finally {
       device?.dispose()
@@ -233,83 +241,167 @@ function Editor({
     }
   }
   function undo() {
-    const old = history.current
-    if (!old) return
-    old.results.forEach((v, i) => (results[i] = v))
-    anchors.clear()
-    old.anchors.forEach((i) => anchors.add(i))
-    history.current = null
+    const previous = history.at(-1)
+    if (!previous || !trackState) return
+    seek(trackState.seed)
+    setTrackState(previous)
+    setHistory(history.slice(0, -1))
     setChecked(false)
-    refresh((v) => v + 1)
+    setError('')
   }
+
+  function confirmAbsence() {
+    if (!range || !trackState) return
+    const results = trackState.results.slice()
+    const anchors = new Set(trackState.anchors)
+    results.fill('absent', range.from, range.to + 1)
+    for (const i of anchors) if (i >= range.from && i <= range.to) anchors.delete(i)
+    commit({ results, anchors, seed: index })
+  }
+
+  function cancelAction() {
+    pause()
+    origin.current = null
+    setAction(null)
+    setError('')
+  }
+
+  function report() {
+    pause()
+    setAction('correct')
+    setChecked(false)
+    setError('')
+  }
+
+  function jump(direction: number) {
+    const next = direction > 0
+      ? gaps.find((g) => g.from > index) ?? gaps[0]
+      : gaps.slice().reverse().find((g) => g.to < index) ?? gaps.at(-1)
+    if (next) seek(next.from)
+  }
+
+  const spanText = (span: Span) => (span.from + 1) + '–' + (span.to + 1)
+  const status = job === 'tracking' ? label('working') + ' ' + (progress + 1) + ' / ' + count
+    : busy ? label('working')
+    : correcting ? label('correct')
+    : range ? label('warning') + ' ' + spanText(range)
+    : !trackState ? label('select')
+    : !selected ? label('empty')
+    : gap ? label('unresolved') + ' ' + spanText(gap)
+    : current === 'absent' ? label('hidden')
+    : label('review')
+
   return (
     <dialog
       ref={dialog}
       className="motion-editor"
-      onCancel={close}
-      onKeyDown={(e) => e.stopPropagation()}
+      aria-label={label('name')}
+      onCancel={(e) => {
+        if (job || action) {
+          e.preventDefault()
+          if (job === 'tracking') cancelled.current = true
+          else if (!job) cancelAction()
+        } else close()
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (busy || correcting || origin.current || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          seek((target ?? index) + (e.key === 'ArrowLeft' ? -1 : 1))
+        }
+      }}
     >
       <header>
         <b>{label('name')}</b>
-        <span>
-          {index + 1} / {count} · {((times[index] ?? 0) / 1e6).toFixed(2)} s
-        </span>
-        <button onClick={close}>×</button>
+        <span>{index + 1} / {count} · {((times[index] ?? 0) / 1e6).toFixed(2)} s</span>
+        <button disabled={job === 'saving'} aria-label={label('close')} onClick={close}>×</button>
       </header>
       <canvas
         ref={canvas}
+        className={canDraw ? 'motion-draw' : ''}
         onPointerDown={(e) => {
-          if (!busy && e.isPrimary) {
+          if (canDraw && e.isPrimary && e.button === 0) {
             origin.current = point(e)
             e.currentTarget.setPointerCapture(e.pointerId)
+            if (correcting) paint(index, selection(e))
           }
         }}
         onPointerMove={(e) => {
-          if (origin.current) paint(index, selection(e))
+          if (origin.current && e.isPrimary && canDraw) paint(index, selection(e))
         }}
         onPointerCancel={() => {
           origin.current = null
           paint(index)
         }}
         onPointerUp={(e) => {
-          if (!origin.current || busy) return
+          if (!origin.current || !e.isPrimary) return
           const box = selection(e)
           origin.current = null
-          if (box.width >= 6 && box.height >= 6) void run(() => track(box))
+          if (canDraw && box.width >= 6 && box.height >= 6) void run('tracking', () => track(box))
           else paint(index)
         }}
       />
-      <input
-        type="range"
-        min={0}
-        max={count - 1}
-        value={index}
-        disabled={busy}
-        onChange={(e) => {
-          const i = e.target.valueAsNumber
-          void run(() => display(i))
-        }}
-      />
-      <div>
-        <button
-          disabled={busy && !playing}
-          onClick={() => {
-            if (playing) {
-              stop.current = true
-              return
-            }
-            void run(async () => {
-              setPlaying(true)
-              for (let i = index === count - 1 ? 0 : index; i < count && !stop.current; i++) {
-                await display(i)
-                await new Promise((r) => setTimeout(r, (1000 * den) / num))
-              }
-            })
-          }}
-        >
-          {playing ? 'Ⅱ' : '▶'}
+      <div className="motion-timeline">
+        {gaps.map((g) => (
+          <span key={g.from} style={{ left: g.from * 100 / count + '%', width: (g.to - g.from + 1) * 100 / count + '%' }} />
+        ))}
+        <input type="range" min={0} max={count - 1} value={target ?? index}
+          aria-label={label('frame')} disabled={busy || correcting}
+          onChange={(e) => seek(e.target.valueAsNumber)} />
+      </div>
+      <div className="motion-transport">
+        <button disabled={busy || correcting || (target ?? index) === 0} aria-label={label('back')}
+          onClick={() => seek((target ?? index) - 1)}>−1</button>
+        <button disabled={locked || correcting} onClick={playing ? pause : () => player.play()}>
+          {playing ? label('pause') : label('play')}
         </button>
-        <select value={mode} disabled={busy} onChange={(e) => setMode(e.target.value)}>
+        <button disabled={busy || correcting || (target ?? index) === count - 1} aria-label={label('forward')}
+          onClick={() => seek((target ?? index) + 1)}>+1</button>
+        {trackState && <>
+          <button disabled={locked || !!action || !gaps.length} onClick={() => jump(-1)}>{label('previous')}</button>
+          <button disabled={locked || !!action || !gaps.length} onClick={() => jump(1)}>{label('next')} ({gaps.length})</button>
+        </>}
+      </div>
+      <p role="status">{error || player.error || status}</p>
+      <div className="motion-actions">
+        {job === 'tracking' ? (
+          <button onClick={() => { cancelled.current = true }}>{label('stop')}</button>
+        ) : correcting ? (
+          <button onClick={cancelAction}>{label('cancel')}</button>
+        ) : range ? (
+          <>
+            <button disabled={locked || playing} onClick={() => player.play(range.from, range.to)}>
+              {label('previewRange')}
+            </button>
+            <button disabled={locked || playing || index > range.to} onClick={() => setAction({ ...range, from: index })}>
+              {label('start')} · {range.from + 1}
+            </button>
+            <button disabled={locked || playing || index < range.from} onClick={() => setAction({ ...range, to: index })}>
+              {label('end')} · {range.to + 1}
+            </button>
+            <button disabled={locked || playing} className="motion-confirm" onClick={confirmAbsence}>
+              {label('absent')} {spanText(range)}
+            </button>
+            <button onClick={cancelAction}>{label('cancel')}</button>
+          </>
+        ) : trackState && (
+          <>
+            <button className="motion-primary" disabled={locked || !selected} onClick={report}>{label('miss')}</button>
+            <button disabled={locked || !selected} onClick={() => {
+              pause()
+              setError('')
+              setChecked(false)
+              setAction(gap ?? { from: index, to: index })
+            }}>{label('mark')}</button>
+            <button disabled={locked || playing || !history.length} onClick={undo}>
+              {label('undo')} ({history.length})
+            </button>
+          </>
+        )}
+      </div>
+      <div className="motion-settings">
+        <select value={mode} disabled={busy || !!action} onChange={(e) => setMode(e.target.value)}>
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="gpu">WebGPU</option>
@@ -317,7 +409,7 @@ function Editor({
         <span>{active}</span>
         <input
           type="color"
-          disabled={busy}
+          disabled={busy || !!action}
           value={color}
           onChange={(e) => {
             setColor(e.target.value)
@@ -331,7 +423,7 @@ function Editor({
             min={0}
             max={48}
             value={pad}
-            disabled={busy}
+            disabled={busy || !!action}
             onChange={(e) => {
               setPad(e.target.valueAsNumber)
               setChecked(false)
@@ -340,79 +432,26 @@ function Editor({
           {pad}
         </label>
         <label>
-          <input type="checkbox" checked={show} disabled={busy} onChange={() => setShow(!show)} />
+          <input type="checkbox" checked={show} disabled={busy || !!action} onChange={() => setShow(!show)} />
           {label('show')}
         </label>
-        <button disabled={busy || !history.current} onClick={undo}>
-          {label('undo')}
-        </button>
       </div>
-      <p role="status">
-        {error || (busy && !playing ? label('working') : complete ? label('review') : label('select'))}
-      </p>
-      <div>
-        {gaps.length > 0 && (
-          <button
-            disabled={busy}
-            onClick={() => void run(() => display((gaps.find((g) => g.from > index) ?? gaps[0]!).from))}
-          >
-            {label('next')} ({gaps.length})
-          </button>
-        )}
-        {complete && (
-          <button
-            disabled={busy && !playing}
-            onClick={() => {
-              stop.current = true
-              setShow(false)
-              setChecked(false)
-            }}
-          >
-            {label('miss')}
-          </button>
-        )}
-        {complete && (
-          <button
-            disabled={busy}
-            onClick={() => {
-              save()
-              for (let i = gap?.from ?? index; i <= (gap?.to ?? index); i++) {
-                results[i] = 'absent'
-                anchors.delete(i)
-              }
-              refresh((v) => v + 1)
-            }}
-          >
-            {label('absent')} {(gap?.from ?? index) + 1}–{(gap?.to ?? index) + 1}
-          </button>
-        )}
+      {trackState && <div className="motion-footer">
         <label>
-          <input
-            type="checkbox"
-            checked={checked}
-            disabled={busy || !complete || !!gaps.length || !selected}
-            onChange={() => setChecked(!checked)}
-          />
+          <input type="checkbox" checked={checked} disabled={!canApply}
+            onChange={(e) => setChecked(e.target.checked)} />
           {label('checked')}
         </label>
-        <button
-          className="motion-save"
-          disabled={busy || !checked || !complete || !!gaps.length}
-          onClick={() =>
-            void run(async () => {
-              await addEffect(
-                layer.id,
-                'motionMask',
-                maskTracks(results, times, source.width, source.height, pad, color),
-              )
-              close()
-              await onMutated()
-            })
-          }
-        >
-          {label('apply')}
-        </button>
-      </div>
+        {gaps.length > 0 && <span>{label('remaining')} · {gaps.length}</span>}
+        <button className="motion-save" disabled={!checked || !canApply}
+          onClick={() => void run('saving', async () => {
+            await addEffect(layer.id, 'motionMask',
+              maskTracks(trackState.results, times, source.width, source.height, pad, color))
+            close()
+            await onMutated()
+          })}
+        >{label('apply')}</button>
+      </div>}
     </dialog>
   )
 }

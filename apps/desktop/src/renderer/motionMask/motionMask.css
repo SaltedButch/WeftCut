@@ -36,14 +36,49 @@
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 53vh;
+  max-height: clamp(120px, calc(94vh - 370px), 53vh);
   margin: 12px auto;
-  cursor: crosshair;
   touch-action: none;
 }
-.motion-editor > input {
+.motion-editor canvas.motion-draw {
+  cursor: crosshair;
+}
+.motion-editor .motion-timeline {
+  position: relative;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+.motion-timeline > span {
+  position: absolute;
+  bottom: 0;
+  height: 5px;
+  min-width: 2px;
+  background: #ffbf66;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.motion-timeline input {
   width: 100%;
-  margin: 12px 0;
+  cursor: pointer;
+}
+.motion-settings, .motion-footer {
+  border-top: 1px solid #39434f;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.motion-transport button, .motion-actions button {
+  min-width: 46px;
+}
+.motion-editor button.motion-primary {
+  border-color: #7eecc4;
+  color: #7eecc4;
+}
+.motion-editor button.motion-confirm {
+  color: #ffdc91;
+  border-color: #ffbf66;
+}
+.motion-editor button:enabled:hover {
+  filter: brightness(1.25);
 }
 .motion-editor input {
   accent-color: #7eecc4;
@@ -60,4 +95,5 @@
 .motion-editor p {
   color: #ffdc91;
   margin: 12px 0;
+  min-height: 2lh;
 }
