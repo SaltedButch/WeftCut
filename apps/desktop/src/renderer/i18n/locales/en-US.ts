@@ -2835,6 +2835,14 @@ const enUS = {
         profile_out_us: "Sample region end",
       },
     },
+    motionMask: {
+      name: "Motion Mask", desc: "Cover a moving region of a clip",
+      select: "Draw a rectangle on the source frame. Tracking runs in both directions. Check the final result with effects enabled.",
+      working: "Processing locally…", review: "Review the full clip. Click the subject to correct a miss. Confirm absence only when nothing sensitive is visible.",
+      margin: "Margin", show: "Show mask", undo: "Undo correction", next: "Review gap", miss: "Report miss",
+      absent: "Confirm absence", checked: "Reviewed", apply: "Apply mask", decode: "Cannot decode this clip locally.",
+      params: { x: "Left", y: "Top", width: "Width", height: "Height", red: "Red", green: "Green", blue: "Blue", visible: "Visible" },
+    },
     blur: {
       name: "Blur",
       desc: "Gaussian softening",

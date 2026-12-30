@@ -21,7 +21,7 @@ import { layerRateNumber, contentAtUs } from '../layerTiming';
 //
 // Plan: docs/render.md
 
-import { CropFilter } from './CropFilter';
+import { CropFilter, MotionMaskFilter } from './CropFilter';
 import { cropPreview } from '../state/cropEditingStore';
 import type { Sprite } from 'pixi.js';
 import { Container, Texture } from "pixi.js";
@@ -845,7 +845,11 @@ export class CompositionNode {
   ): void {
     if (effects) {
       const tEffects = stageNow();
-      sprite.displayObject.filters = effectsFor(effects, layer, tInLayerUs, effectOpts);
+      const filters = effectsFor(effects, layer, tInLayerUs, effectOpts);
+      for (const filter of filters) {
+        if (filter instanceof MotionMaskFilter) filter.bindSource(sprite.displayObject as Sprite);
+      }
+      sprite.displayObject.filters = filters;
       stageAdd(STAGE.Effects, tEffects);
     }
     if (layer.params.kind === 'VideoClip') {

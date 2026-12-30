@@ -1,3 +1,4 @@
+import { MotionMask } from "../motionMask/MotionMask";
 import { RetimeFields } from './RetimeFields';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -611,6 +612,7 @@ function KindFields({
     case "ImageOverlay":
       return (
         <PropSection layerKind={layer.kind} sectionId="effects" title={t("property_panel.effects")}>
+          {layer.params.kind === "VideoClip" && <MotionMask layer={layer} clip={layer.params} num={fpsNum} den={fpsDen} onMutated={onMutated} />}
           <FadeFields key={layer.id} v={layer.params} commit={commit} fpsNum={fpsNum} fpsDen={fpsDen} />
         </PropSection>
       );

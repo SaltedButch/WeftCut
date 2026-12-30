@@ -189,7 +189,7 @@ const MECHANICAL: Record<string, (a: Record<string, unknown>) => { op: string; a
   // top-level `layerId` to rename.
   update_param_tracks_multi: (a) => ({ op: 'update_param_tracks_multi', args: { entries: a.entries } }),
   set_scale_linked: (a) => ({ op: 'set_scale_linked', args: { layer: a.layerId, linked: a.linked } }),
-  add_effect: (a) => ({ op: 'add_effect', args: { layer: a.layerId, kind: a.kind } }),
+  add_effect: (a) => ({ op: 'add_effect', args: { layer: a.layerId, kind: a.kind, ...(a.kind === 'motionMask' && a.params ? { params: a.params } : {}) } }),
   update_effect: (a) => ({ op: 'update_effect', args: { layer: a.layerId, effect: a.effectId, patch: a.patch } }),
   move_effect: (a) => ({ op: 'move_effect', args: { layer: a.layerId, effect: a.effectId, new_index: a.newIndex } }),
   remove_effect: (a) => ({ op: 'remove_effect', args: { layer: a.layerId, effect: a.effectId } }),

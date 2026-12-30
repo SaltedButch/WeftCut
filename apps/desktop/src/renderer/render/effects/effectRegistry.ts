@@ -1,4 +1,5 @@
 import { VISUAL_EFFECT_PARAMS } from "../../../shared/effects/params";
+import { MotionMaskFilter } from '../CropFilter';
 // Effect registry: maps a kind string to an EffectDescriptor (stock Pixi Filter
 // factory + per-param apply glue + fidelity tier). The TS state model owns
 // effect instances; this module owns the catalog — what filters exist, how to
@@ -131,6 +132,18 @@ function colorMatrixEffect(
 }
 
 const REGISTRY: Record<string, EffectDescriptor> = {
+  motionMask: {
+    kind: "motionMask",
+    nameI18nKey: "effects.motionMask.name",
+    category: "stylize",
+    create: () => new MotionMaskFilter(),
+    params: Object.fromEntries(Object.entries(VISUAL_EFFECT_PARAMS.motionMask!).map(([name,spec]) => [name, {
+      ...spec,
+      apply: (filter: Filter, value: number) => { (filter as MotionMaskFilter).values[name] = value },
+    }])),
+    fidelity: "precision-reduced",
+    colorspace: "display-gamma",
+  },
   blur: {
     kind: "blur",
     nameI18nKey: "effects.blur.name",

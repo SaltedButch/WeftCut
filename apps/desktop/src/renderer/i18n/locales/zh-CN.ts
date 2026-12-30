@@ -2565,6 +2565,14 @@ const zhCN: Resources = {
         profile_out_us: "采样区间终点",
       },
     },
+    motionMask: {
+      name: "运动遮罩", desc: "遮盖片段中的移动区域",
+      select: "在源画面上框选目标，自动双向跟踪。开启效果后检查最终结果。",
+      working: "正在本地处理…", review: "检查完整片段，点击目标纠正跟踪。仅在敏感内容不可见时确认目标离开。",
+      margin: "边距", show: "显示遮罩", undo: "撤销修正", next: "检查遗漏", miss: "标记错误",
+      absent: "确认目标离开", checked: "已检查", apply: "应用遮罩", decode: "无法在本地解码此片段。",
+      params: { x: "左", y: "上", width: "宽度", height: "高度", red: "红", green: "绿", blue: "蓝", visible: "可见" },
+    },
     blur: {
       name: "模糊",
       desc: "高斯柔化",

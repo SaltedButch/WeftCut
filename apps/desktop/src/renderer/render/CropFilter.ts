@@ -11,19 +11,22 @@ out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform mat3 uCropMatrix;
 uniform vec4 uCrop;
+uniform vec4 uFill;
 uniform vec4 uInputPixel;
 void main() {
   vec2 p = (uCropMatrix * vec3(vTextureCoord, 1.0)).xy;
   vec2 aa = max(abs(uCropMatrix[0].xy) * uInputPixel.z + abs(uCropMatrix[1].xy) * uInputPixel.w, vec2(0.0000001));
   vec2 coverage = clamp(min(p - uCrop.xy, uCrop.zw - p) / aa + 0.5, 0.0, 1.0);
-  finalColor = texture(uTexture, vTextureCoord) * coverage.x * coverage.y;
+  vec4 original = texture(uTexture, vTextureCoord);
+  finalColor = uFill.a < 0.0 ? original * coverage.x * coverage.y :
+    mix(original, vec4(uFill.rgb, 1.0)*original.a, step(0.5,uFill.a)*step(0.001,coverage.x*coverage.y));
 }`;
 const source = `
 struct GlobalFilterUniforms {
   uInputSize: vec4<f32>, uInputPixel: vec4<f32>, uInputClamp: vec4<f32>,
   uOutputFrame: vec4<f32>, uGlobalFrame: vec4<f32>, uOutputTexture: vec4<f32>,
 };
-struct CropUniforms { uCropMatrix: mat3x3<f32>, uCrop: vec4<f32> };
+struct CropUniforms { uCropMatrix: mat3x3<f32>, uCrop: vec4<f32>, uFill: vec4<f32> };
 @group(0) @binding(0) var<uniform> gfu: GlobalFilterUniforms;
 @group(0) @binding(1) var uTexture: texture_2d<f32>;
 @group(0) @binding(2) var uSampler: sampler;
@@ -39,15 +42,21 @@ struct VSOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<
   let p = (cropUniforms.uCropMatrix * vec3(uv, 1.0)).xy;
   let aa = max(abs(cropUniforms.uCropMatrix[0].xy) * gfu.uInputPixel.z + abs(cropUniforms.uCropMatrix[1].xy) * gfu.uInputPixel.w, vec2<f32>(0.0000001));
   let coverage = clamp(min(p - cropUniforms.uCrop.xy, cropUniforms.uCrop.zw - p) / aa + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
-  return textureSample(uTexture, uSampler, uv) * coverage.x * coverage.y;
+  let original = textureSample(uTexture, uSampler, uv);
+  let fill = cropUniforms.uFill;
+  if (fill.a < 0.0) { return original * coverage.x * coverage.y; }
+  return mix(original, vec4<f32>(fill.rgb,1.0)*original.a, step(0.5,fill.a)*step(0.001,coverage.x*coverage.y));
 }`;
 
 export class CropFilter extends Filter {
-  private readonly cropUniforms: UniformGroup<{ uCropMatrix: { value: Matrix; type: 'mat3x3<f32>' }; uCrop: { value: Float32Array; type: 'vec4<f32>' } }>;
-  constructor(private sprite: Sprite) {
+  protected readonly cropUniforms: UniformGroup<{ uCropMatrix: { value: Matrix; type: 'mat3x3<f32>' }; uFill: {value: Float32Array; type: 'vec4<f32>'}; uCrop: { value: Float32Array; type: 'vec4<f32>' } }>;
+  constructor(private sprite?: Sprite) {
+    // Pixi packs fields in insertion order. Match the WGSL struct exactly or
+    // WebGPU reads the wrong rectangle and can leave the subject visible.
     const cropUniforms = new UniformGroup({
       uCropMatrix: { value: new Matrix(), type: 'mat3x3<f32>' },
       uCrop: { value: new Float32Array([0, 0, 1, 1]), type: 'vec4<f32>' },
+      uFill: {value: new Float32Array([0,0,0,-1]), type:'vec4<f32>'},
     });
     super({
       glProgram: GlProgram.from({ vertex: defaultFilterVert, fragment, name: 'crop-filter' }),
@@ -62,6 +71,7 @@ export class CropFilter extends Filter {
     return this;
   }
   override apply(...args: Parameters<Filter['apply']>): void {
+    if (!this.sprite) throw new Error("Missing mask sprite");
     args[0].calculateSpriteMatrix(this.cropUniforms.uniforms.uCropMatrix, this.sprite);
     super.apply(...args);
     pinUniformBuffer(this.cropUniforms);
@@ -69,5 +79,14 @@ export class CropFilter extends Filter {
   override destroy(destroyPrograms = false): void {
     releaseUniformBuffer(this.cropUniforms);
     super.destroy(destroyPrograms);
+  }
+}
+
+export class MotionMaskFilter extends CropFilter {
+  readonly values: Record<string,number> = {};
+  bindSource(sprite: Sprite) {
+    const {x=0,y=0,width=0,height=0,red=0,green=0,blue=0,visible=1} = this.values;
+    this.sync(sprite,{x,y,w:width,h:height});
+    this.cropUniforms.uniforms.uFill.set([red,green,blue,visible]);
   }
 }

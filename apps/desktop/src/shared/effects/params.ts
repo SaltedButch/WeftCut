@@ -19,6 +19,16 @@ export interface EffectParamRange {
 }
 
 export const VISUAL_EFFECT_PARAMS: Readonly<Record<string, Readonly<Record<string, EffectParamRange>>>> = {
+  motionMask: {
+    x: { default: 0.4, range: [0, 1], step: 0.001 },
+    y: { default: 0.4, range: [0, 1], step: 0.001 },
+    width: { default: 0.2, range: [0, 1], step: 0.001 },
+    height: { default: 0.2, range: [0, 1], step: 0.001 },
+    visible: { default: 1, range: [0, 1], step: 1 },
+    red: { default: 0, range: [0, 1], step: 0.01 },
+    green: { default: 0, range: [0, 1], step: 0.01 },
+    blue: { default: 0, range: [0, 1], step: 0.01 },
+  },
   blur: { strength: { default: 8, range: [0, 100], step: 1 } },
   chromakey: {
     keyR: { default: 0, range: [0, 1], step: 0.01 },

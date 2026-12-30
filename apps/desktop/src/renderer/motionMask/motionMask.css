@@ -1,0 +1,63 @@
+.motion-launch,
+.motion-editor button,
+.motion-editor select {
+  background: #29323d;
+  color: #eef3f8;
+  border: 1px solid #47515e;
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.motion-editor {
+  width: min(920px, 92vw);
+  color: #e9edf4;
+  background: #191d24;
+  border: 1px solid #48505c;
+  border-radius: 12px;
+  padding: 18px;
+  font: 14px/1.5 system-ui;
+}
+.motion-editor::backdrop {
+  background: #05070bbb;
+}
+.motion-editor header,
+.motion-editor > div,
+.motion-editor label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.motion-editor header {
+  justify-content: space-between;
+}
+.motion-editor canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 53vh;
+  margin: 12px auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.motion-editor > input {
+  width: 100%;
+  margin: 12px 0;
+}
+.motion-editor input {
+  accent-color: #7eecc4;
+}
+.motion-editor .motion-save {
+  background: #7eecc4;
+  color: #14251e;
+  margin-left: auto;
+}
+.motion-editor button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.motion-editor p {
+  color: #ffdc91;
+  margin: 12px 0;
+}

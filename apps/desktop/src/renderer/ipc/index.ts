@@ -1521,8 +1521,8 @@ export async function updateLayerParams(
 }
 
 /// Append a catalog effect (`kind`) to a layer's chain; returns the new effect id.
-export async function addEffect(layerId: string, kind: string): Promise<string> {
-  return invoke<string>("add_effect", { layerId, kind });
+export async function addEffect(layerId: string, kind: string, params?: Record<string, AnimTrack<number>>): Promise<string> {
+  return invoke<string>("add_effect", { layerId, kind, ...(params ? { params } : {}) });
 }
 
 /// Patch an effect (enabled flag and/or scalar params).
