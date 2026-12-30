@@ -77,6 +77,8 @@ function Editor({
   const [pendingId, setPendingId] = useState<string | null>(null)
   const saving = useRef(false)
   const [progress, setProgress] = useState(0)
+  const [recheck, setRecheck] = useState<{ position: number; total: number } | null>(null)
+  const [recovered, setRecovered] = useState<number | null>(null)
   const [action, setAction] = useState<'correct' | Span | null>(null)
   const [mode, setMode] = useState('auto')
   const [active, setActive] = useState('')
@@ -113,6 +115,7 @@ function Editor({
   const current = trackState?.results[index]
 
   function commit(next: Snapshot) {
+    setRecovered(null)
     if (trackState) setHistory((prev) => [...prev.slice(-19), trackState])
     setTrackState(next)
     setAction(null)
@@ -180,6 +183,8 @@ function Editor({
 
   async function runTracking(box: Box) {
     if (locked) return
+    setRecheck(null)
+    setRecovered(null)
     setJob('tracking')
     setError('')
     cancelled.current = false
@@ -221,18 +226,26 @@ function Editor({
     try {
       const iterator = scan(results, anchors, index, first, box, !!trackState, engine)
       let step = await iterator.next()
+      let matched = 0
+      let lastUpdate = performance.now()
       while (!step.done && !cancelled.current) {
-        const { i, direction } = step.value
+        const { i, direction, recheck } = step.value
+        if (recheck?.position === 1) setRecheck(recheck)
         const frame = await player.read(i, direction)
         if (cancelled.current) return
         step = await iterator.next(gray(frame))
-        if (i % 8 === 0) {
-          setProgress(i)
+        if (recheck && results[i]) matched++
+        // Scattered one-frame gaps may never land on a multiple of eight.
+        if (performance.now() - lastUpdate >= 50) {
+          if (recheck) setRecheck(recheck)
+          else setProgress(i)
           await new Promise((r) => setTimeout(r, 0))
+          lastUpdate = performance.now()
         }
       }
       if (cancelled.current) return
       commit({ results, anchors, seed: index })
+      if (gaps.some((span) => index < span.from || index > span.to)) setRecovered(matched)
       setShow(true)
     } finally {
       device?.dispose()
@@ -272,6 +285,7 @@ function Editor({
     if (!previous || !trackState) return
     seek(trackState.seed)
     setTrackState(previous)
+    setRecovered(null)
     setHistory(history.slice(0, -1))
     setChecked(false)
     setError('')
@@ -295,6 +309,7 @@ function Editor({
 
   function report() {
     pause()
+    setRecovered(null)
     setAction('correct')
     setChecked(false)
     setError('')
@@ -353,6 +368,7 @@ function Editor({
       if (addAnother.current) {
         setPendingId(null)
         setTrackState(null)
+        setRecovered(null)
         setHistory([])
         setChecked(false)
         setShowOthers(true)
@@ -377,7 +393,8 @@ function Editor({
   }
 
   const spanText = (span: Span) => (span.from + 1) + '–' + (span.to + 1)
-  const status = job === 'tracking' ? label('working') + ' ' + (progress + 1) + ' / ' + count
+  const status = job === 'tracking' && recheck ? label('rechecking') + ' ' + recheck.position + ' / ' + recheck.total
+    : job === 'tracking' ? label('working') + ' ' + (progress + 1) + ' / ' + count
     : busy ? label('working')
     : correcting ? label('correct')
     : range ? label('warning') + ' ' + spanText(range)
@@ -465,7 +482,11 @@ function Editor({
           <button disabled={locked || !!action || !gaps.length} onClick={() => jump(1)}>{label('next')} ({gaps.length})</button>
         </>}
       </div>
-      <p role="status">{player.error || (!trackState && error) || status}</p>
+      <p role="status">
+        {recovered !== null && !job && !action && !playing && !player.error &&
+          <>{label('recovered')} {recovered} · {label('remaining')} {gaps.length}<br /></>}
+        {player.error || (!trackState && error) || status}
+      </p>
       <div className="motion-actions">
         {job === 'tracking' ? (
           <button onClick={() => { cancelled.current = true }}>{label('stop')}</button>

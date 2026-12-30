@@ -83,11 +83,11 @@ function locate(
 }
 
 export type Engine = { gpu?: Gpu | undefined; onFailure?: (error: unknown) => void }
-export function tracker(first: Frame, initial: Box, engine: Engine = {}) {
+export function tracker(first: Frame, initial: Box, engine: Engine = {}, startLost = false) {
   const reference = signature(first, initial)
   let previous = first,
     last = initial,
-    lost = false
+    lost = startLost
   return async (frame: Frame): Promise<Box | null> => {
     async function run(gpu?: Gpu) {
       let box = lost
@@ -124,6 +124,12 @@ export function tracker(first: Frame, initial: Box, engine: Engine = {}) {
     return box
   }
 }
+type ScanRequest = {
+  i: number
+  direction: number
+  recheck?: { position: number; total: number }
+}
+
 export async function* scan(
   results: Result[],
   anchors: Set<number>,
@@ -132,7 +138,9 @@ export async function* scan(
   box: Box,
   repair: boolean,
   engine: Engine = {},
-) {
+): AsyncGenerator<ScanRequest, void, Frame> {
+  const gaps = repair ? uncertain(results) : []
+  const local = gaps.find((gap) => gap.from <= seed && seed <= gap.to)
   results[seed] = box
   anchors.add(seed)
   for (const direction of [1, -1]) {
@@ -141,6 +149,9 @@ export async function* scan(
     for (let i = seed + direction; i >= 0 && i < results.length; i += direction) {
       const old = results[i]
       if (anchors.has(i) || old === 'absent') break
+      // A different gap is a discontinuity. Do not carry a nearby position
+      // across it or replace the accepted track on its far side.
+      if (repair && old === null && (!local || i < local.from || i > local.to)) break
       const current: Frame = yield { i, direction }
       const candidate = await next(current)
       if (repair && !candidate && old) break
@@ -150,6 +161,20 @@ export async function* scan(
           ? same + 1
           : 0
       if (repair && same >= 3) break
+    }
+  }
+
+  const others = gaps.filter((gap) => gap !== local)
+  const total = others.reduce((sum, gap) => sum + gap.to - gap.from + 1, 0)
+  let position = 0
+  for (const { from, to } of others) {
+    // Start with a full-frame, ambiguity-checked match against the user's
+    // correction. Only follow locally once that subject has been reacquired.
+    const next = tracker(frame, box, engine, true)
+    for (let i = from; i <= to; i++) {
+      if (results[i] !== null || anchors.has(i)) continue
+      const current: Frame = yield { i, direction: 1, recheck: { position: ++position, total } }
+      results[i] = await next(current)
     }
   }
 }
