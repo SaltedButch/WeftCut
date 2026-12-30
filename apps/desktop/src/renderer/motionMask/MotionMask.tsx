@@ -298,16 +298,24 @@ function Editor({
         .find((effect) => effect.id === id && effect.kind === 'motionMask')
       if (pendingId || !findMask()) await refreshProjectStore()
       const effect = findMask()
-      if (!effect?.enabled || Object.entries(params).some(([name, expected]) => {
+      if (!effect) throw Error(label('missingEffect'))
+      if (!effect.enabled) throw Error(label('disabledEffect'))
+      for (const [name, expected] of Object.entries(params)) {
         const actual = effect.params[name]
-        if (!actual || actual.mode !== expected.mode) return true
-        if (expected.mode === 'Static') return actual.value !== expected.value
-        if (actual.mode !== 'Keyframed' || actual.value.length !== expected.value.length) return true
-        return expected.value.some((key, i) => {
+        const detail = label('unverified') + ' · ' + label('params.' + name)
+        if (!actual || actual.mode !== expected.mode) throw Error(detail)
+        if (expected.mode === 'Static') {
+          if (actual.value !== expected.value) throw Error(detail)
+          continue
+        }
+        if (actual.mode !== 'Keyframed' || actual.value.length !== expected.value.length) throw Error(detail)
+        for (const [i, key] of expected.value.entries()) {
           const saved = actual.value[i]
-          return !saved || saved.t_us !== key.t_us || saved.value !== key.value
-        })
-      })) throw Error(label('unverified'))
+          if (!saved || saved.t_us !== key.t_us || saved.value !== key.value || saved.segment.kind !== 'Hold') {
+            throw Error(detail + ' · ' + (key.t_us / 1e6).toFixed(3) + ' s')
+          }
+        }
+      }
 
       const compId = useProjectStore.getState().compositionIdByLayerId.get(layer.id)
       const frame = current && current !== 'absent' ? index

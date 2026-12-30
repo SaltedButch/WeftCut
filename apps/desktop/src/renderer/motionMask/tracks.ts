@@ -6,6 +6,7 @@ import {
   type Animated,
   type Keyframe,
 } from '../../shared/keyframe'
+import { EFFECT_PARAM_DECIMALS, quantize } from '../keyframe/descriptors'
 import type { Result } from './review'
 import type { Box } from './tracker'
 
@@ -22,8 +23,11 @@ export function maskTracks(
     throw Error('Incomplete tracking')
   function channel(values: number[]): Animated<number> {
     const keys: Keyframe<number>[] = []
-    for (const [i, value] of values.entries()) {
-      if (i && value === values[i - 1]) continue
+    // Match quantizeEffectTrack before collapsing Hold keys and comparing
+    // the published project with the submitted tracks.
+    for (const [i, raw] of values.entries()) {
+      const value = quantize(raw, EFFECT_PARAM_DECIMALS)
+      if (keys.at(-1)?.value === value) continue
       keys.push({
         id: crypto.randomUUID(),
         t_us: times[i]!,
