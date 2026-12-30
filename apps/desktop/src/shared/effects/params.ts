@@ -11,6 +11,7 @@
 // `effectParamSpecs` below.
 
 import { AUDIO_EFFECTS } from '../audioEffects/catalog'
+import { MASK_EMOJI } from '../maskEmoji'
 
 export interface EffectParamRange {
   default: number
@@ -20,6 +21,7 @@ export interface EffectParamRange {
 
 export const VISUAL_EFFECT_PARAMS: Readonly<Record<string, Readonly<Record<string, EffectParamRange>>>> = {
   motionMask: {
+    emoji: { default: 0, range: [0, MASK_EMOJI.length - 1], step: 1 },
     x: { default: 0.4, range: [0, 1], step: 0.001 },
     y: { default: 0.4, range: [0, 1], step: 0.001 },
     width: { default: 0.2, range: [0, 1], step: 0.001 },

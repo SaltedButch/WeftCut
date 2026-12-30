@@ -2859,7 +2859,8 @@ const enUS = {
       hidden: "Absence confirmed. This frame has no mask.",
       empty: "No masked frames remain. Undo a correction to restore the mask.",
       absent: "Confirm absence", checked: "Reviewed", apply: "Apply mask", decode: "Cannot decode this clip locally.",
-      params: { x: "Left", y: "Top", width: "Width", height: "Height", red: "Red", green: "Green", blue: "Blue", visible: "Visible" },
+      another: "Apply & add another", others: "Show other masks", solid: "Solid color",
+      params: { emoji: "Emoji", x: "Left", y: "Top", width: "Width", height: "Height", red: "Red", green: "Green", blue: "Blue", visible: "Visible" },
     },
     blur: {
       name: "Blur",

@@ -1,4 +1,5 @@
 import { effectParamDescriptor } from "../keyframe/channels";
+import { EmojiPicker } from "../motionMask/EmojiPicker";
 import { InspectorAnimField } from "./InspectorAnimField";
 import { useTranslation } from "react-i18next";
 import { isAudioKind } from "../../shared/audioEffects/catalog";
@@ -80,6 +81,17 @@ function EffectParamField({
   onMutated: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const emoji = effect.params.emoji;
+  if (effect.kind === "motionMask" && paramName === "emoji" && (!emoji || emoji.mode === "Static")) {
+    return (
+      <div className="prop-effect-param" data-testid={`effect-param-${effect.id}-emoji`}>
+        <EmojiPicker value={emoji?.value ?? 0} onChange={(value) => {
+          void tryMutate(() => updateLayerParamTrack(layer.id, `effects[${effect.id}].params[emoji]`,
+            { mode: "Static", value }).then(onMutated), "Edit mask emoji");
+        }} />
+      </div>
+    );
+  }
   const desc = effectParamDescriptor(effect, paramName);
   if (desc) {
     return (

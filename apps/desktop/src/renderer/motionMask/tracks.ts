@@ -17,6 +17,7 @@ export function maskTracks(
   height: number,
   pad: number,
   color: string,
+  emoji = 0,
 ) {
   const box = results.find((b): b is Box => !!b && b !== 'absent')
   if (!box || results.includes(null) || results.includes(undefined) || times.length !== results.length)
@@ -61,6 +62,7 @@ export function maskTracks(
     red: rgb(1),
     green: rgb(3),
     blue: rgb(5),
+    emoji: channel([emoji]),
     visible: channel(results.map((v) => (v === 'absent' ? 0 : 1))),
   }
 }

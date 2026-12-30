@@ -16,6 +16,10 @@ import type { Box, Frame } from './tracker'
 import { useReviewPlayer } from './useReviewPlayer'
 import type { Span } from './review'
 import { maskTracks } from './tracks'
+import { resolveAnimated } from '../render/animated'
+import { VISUAL_EFFECT_PARAMS } from '../../shared/effects/params'
+import { paintMask } from './emoji'
+import { EmojiPicker } from './EmojiPicker'
 import './motionMask.css'
 
 type Props = {
@@ -78,6 +82,10 @@ function Editor({
   const [active, setActive] = useState('')
   const [pad, setPad] = useState(6)
   const [color, setColor] = useState('#111111')
+  const [emoji, setEmoji] = useState(0)
+  const [showOthers, setShowOthers] = useState(true)
+  const addAnother = useRef(false)
+  const masks = useMemo(() => layer.effects.filter((effect) => effect.kind === 'motionMask'), [layer.effects])
   const [show, setShow] = useState(true)
   const [checked, setChecked] = useState(false)
   const start = frameIndexRound(layer.t_start_us, num, den)
@@ -116,13 +124,25 @@ function Editor({
     const ctx = canvas.current?.getContext('2d')
     if (!ctx) return
     ctx.drawImage(source, 0, 0)
+    // Only composite onto the review canvas. Tracking always samples the original.
+    if (showOthers) {
+      const defaults = VISUAL_EFFECT_PARAMS.motionMask!
+      for (const effect of masks) {
+        const value = (key: string) => resolveAnimated(effect.params[key], times[i]!, defaults[key]!.default)
+        if (!effect.enabled || value('visible') < 0.5) continue
+        const rgb = ['red', 'green', 'blue'].map((channel) => value(channel) * 255)
+        paintMask(ctx, value('x') * source.width, value('y') * source.height,
+          value('width') * source.width, value('height') * source.height,
+          'rgb(' + rgb.join(',') + ')', value('emoji'))
+      }
+    }
     const b = outline ?? (correcting ? null : trackState?.results[i])
     if (!b || b === 'absent') return
     if (show && !outline) {
       const x = Math.max(0, Math.min(source.width - b.width - 2 * pad, b.x - pad))
       const y = Math.max(0, Math.min(source.height - b.height - 2 * pad, b.y - pad))
-      ctx.fillStyle = color
-      ctx.fillRect(x, y, b.width + 2 * pad, b.height + 2 * pad)
+      paintMask(ctx, x, y, Math.min(source.width, b.width + 2 * pad),
+        Math.min(source.height, b.height + 2 * pad), color, emoji)
     }
     ctx.strokeStyle = '#67ffca'
     ctx.strokeRect(b.x, b.y, b.width, b.height)
@@ -156,7 +176,7 @@ function Editor({
       canvas.current.height = source.height
     }
     paint(index)
-  }, [player.ready, show, color, pad, index, trackState, correcting, job])
+  }, [player.ready, show, color, emoji, showOthers, masks, pad, index, trackState, correcting, job, pendingId])
 
   async function runTracking(box: Box) {
     if (locked) return
@@ -280,15 +300,16 @@ function Editor({
     setError('')
   }
 
-  async function applyMask() {
+  async function applyMask(another = false) {
     if (!trackState || saving.current || (!pendingId && (!checked || !canApply))) return
     saving.current = true
+    if (!pendingId) addAnother.current = another
     setJob('saving')
     setError('')
     let id = pendingId
     try {
       // Once the command has returned an id, retries only refresh the project.
-      const params = maskTracks(trackState.results, times, source.width, source.height, pad, color)
+      const params = maskTracks(trackState.results, times, source.width, source.height, pad, color, emoji)
       if (!id) {
         id = await addEffect(layer.id, 'motionMask', params)
         setPendingId(id)
@@ -329,7 +350,17 @@ function Editor({
         id: 'motion-mask-' + id, outcome: 'ok', title: label('added'),
         body: enabled ? label('checkPreview') : label('previewOff'),
       })
-      close()
+      if (addAnother.current) {
+        setPendingId(null)
+        setTrackState(null)
+        setHistory([])
+        setChecked(false)
+        setShowOthers(true)
+        setShow(true)
+        setEmoji(0)
+        setActive('')
+        setAction(null)
+      } else close()
     } catch (e) {
       setError((id ? label('refreshFailed') : label('saveFailed')) + ' ' + refusalText(e))
     } finally {
@@ -378,7 +409,7 @@ function Editor({
       }}
     >
       <header>
-        <b>{label('name')}</b>
+        <b>{label('name')} {masks.length + (pendingId && masks.some((m) => m.id === pendingId) ? 0 : 1)}</b>
         <span>{index + 1} / {count} · {((times[index] ?? 0) / 1e6).toFixed(2)} s</span>
         <button disabled={job === 'saving'} aria-label={label('close')} onClick={close}>×</button>
       </header>
@@ -472,12 +503,16 @@ function Editor({
         )}
       </div>
       <div className="motion-settings">
-        <select value={mode} disabled={busy || !!action} onChange={(e) => setMode(e.target.value)}>
+        <select className="motion-engine" value={mode} disabled={busy || !!action} onChange={(e) => setMode(e.target.value)}>
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="gpu">WebGPU</option>
         </select>
         <span>{active}</span>
+        <EmojiPicker value={emoji} disabled={busy || !!action} onChange={(value) => {
+          setEmoji(value)
+          setChecked(false)
+        }} />
         <input
           type="color"
           disabled={busy || !!action}
@@ -506,6 +541,10 @@ function Editor({
           <input type="checkbox" checked={show} disabled={busy || !!action} onChange={() => setShow(!show)} />
           {label('show')}
         </label>
+        {masks.length > 0 && <label>
+          <input type="checkbox" checked={showOthers} disabled={busy} onChange={() => setShowOthers(!showOthers)} />
+          {label('others')} ({masks.length})
+        </label>}
       </div>
       {trackState && <div className="motion-footer">
         <label>
@@ -517,6 +556,9 @@ function Editor({
         {gaps.length > 0 ? <span>{label('remaining')} · {gaps.length}</span>
           : playing ? <span>{label('pauseFirst')}</span>
           : canApply && !checked ? <span>{label('reviewFirst')}</span> : null}
+        <button disabled={!checked || !canApply} onClick={() => void applyMask(true)}>
+          {label('another')}
+        </button>
         <button className="motion-save" disabled={!checked || !canApply}
           onClick={() => void applyMask()}
         >{label(job === 'saving' ? 'saving' : 'apply')}</button>

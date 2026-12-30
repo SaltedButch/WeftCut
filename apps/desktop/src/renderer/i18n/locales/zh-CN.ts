@@ -2589,7 +2589,8 @@ const zhCN: Resources = {
       hidden: "已确认目标离开。此帧没有遮罩。",
       empty: "已无带遮罩的帧。请撤销修正以恢复遮罩。",
       absent: "确认目标离开", checked: "已检查", apply: "应用遮罩", decode: "无法在本地解码此片段。",
-      params: { x: "左", y: "上", width: "宽度", height: "高度", red: "红", green: "绿", blue: "蓝", visible: "可见" },
+      another: "应用并继续添加", others: "显示其他遮罩", solid: "纯色",
+      params: { emoji: "表情", x: "左", y: "上", width: "宽度", height: "高度", red: "红", green: "绿", blue: "蓝", visible: "可见" },
     },
     blur: {
       name: "模糊",

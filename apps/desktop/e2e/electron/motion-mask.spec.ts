@@ -30,7 +30,7 @@ test('motion mask follows the source through export @serial', async () => {
     await expect(page.locator('.prop-effect-row')).toHaveCount(0)
     await page.getByTestId('effect-add').click()
     await page.getByTestId('effect-pick-motionMask').click()
-    await expect(editor.locator('select')).toBeEnabled()
+    await expect(editor.locator('.motion-engine')).toBeEnabled()
     const rect=(await editor.locator('canvas').boundingBox())!
     await page.mouse.move(rect.x+90*rect.width/640,rect.y+90*rect.height/360)
     await page.mouse.down()

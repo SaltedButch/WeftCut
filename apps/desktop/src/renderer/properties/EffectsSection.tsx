@@ -336,7 +336,9 @@ function EffectRow({
           <span className="prop-effect-chevron" aria-hidden="true">
             {collapsed ? <AppIcon icon={ChevronRight} size="body" /> : <AppIcon icon={ChevronDown} size="body" />}
           </span>
-          <span className="prop-effect-name">{name}</span>
+          <span className="prop-effect-name">{name}
+            {effect.kind === "motionMask" && ' ' + layer.effects.slice(0, index + 1).filter((e) => e.kind === "motionMask").length}
+          </span>
         </button>
         <AppSwitch
           disabled={readOnly}
