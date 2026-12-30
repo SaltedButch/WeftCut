@@ -64,6 +64,7 @@ export function EffectPanel({
     >
       <LayerReadOnly value={layerIsReadOnly(tracks, layer.id)}>
       <EffectsSection
+        key={layer.id}
         layer={layer}
         catalog={layer.params.kind === "Audio" ? audioCatalogForUi : listEffects()}
         tInLayerUs={tInLayerUs}

@@ -34,25 +34,19 @@ export function MotionMask(props: Props) {
       >
         {t('effects.motionMask.name')}…
       </button>
-      {open &&
-        media &&
-        createPortal(
-          <Editor
-            {...props}
-            path={media.path}
-            close={() => setOpen(false)}
-            key={[
-              props.layer.id,
-              props.layer.t_start_us,
-              props.layer.t_end_us,
-              props.clip.src_in_us,
-              media.path,
-            ].join(':')}
-          />,
-          document.body,
-        )}
+      {open && media && (
+        <MotionMaskDialog {...props} path={media.path} close={() => setOpen(false)} />
+      )}
     </>
   )
+}
+
+type DialogProps = Props & { path: string; close: () => void }
+
+export function MotionMaskDialog(props: DialogProps) {
+  const { layer, clip, path } = props
+  const key = [layer.id, layer.t_start_us, layer.t_end_us, clip.src_in_us, path].join(':')
+  return createPortal(<Editor key={key} {...props} />, document.body)
 }
 
 function Editor({
@@ -63,7 +57,7 @@ function Editor({
   den,
   close,
   onMutated,
-}: Props & { path: string; close: () => void }) {
+}: DialogProps) {
   const { t } = useTranslation()
   const label = (key: string) => t('effects.motionMask.' + key)
   const dialog = useRef<HTMLDialogElement>(null)

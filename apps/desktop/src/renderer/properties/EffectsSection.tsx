@@ -40,6 +40,8 @@ import {
 import { AudioRegionRow } from "./AudioRegionRow";
 import { EffectParamFields } from "./EffectParamField";
 import { EffectPicker } from "./EffectPicker";
+import { MotionMaskDialog } from "../motionMask/MotionMask";
+import { useOpenComposition, useProjectSummary } from "../state/projectStore";
 import { AppIcon } from "@/components/AppIcon";
 
 interface Props {
@@ -76,6 +78,12 @@ export function EffectsSection({ layer, catalog, tInLayerUs, playheadInSpan, onM
   const { t } = useTranslation();
   const readOnly = useLayerReadOnly();
   const [err, setErr] = useState<string | null>(null);
+  const [tracking, setTracking] = useState(false);
+  const comp = useOpenComposition();
+  const summary = useProjectSummary();
+  const clip = layer.params?.kind === "VideoClip" ? layer.params : null;
+  const media = clip && summary?.media.find((m) => m.id === clip.media_id);
+  const choices = clip ? catalog : catalog.filter((item) => item.kind !== "motionMask");
 
   // A pick session (EffectRow.pickColorGroup) is modal and long-lived. If its
   // own effect is deleted mid-session, the EffectRow holding it unmounts
@@ -105,6 +113,12 @@ export function EffectsSection({ layer, catalog, tInLayerUs, playheadInSpan, onM
 
   const add = (kind: string) => {
     setErr(null);
+    // The tracker commits the keyed effect only after review.
+    if (kind === "motionMask") {
+      if (!media?.available || !comp) setErr(t("effects.motionMask.decode"));
+      else setTracking(true);
+      return;
+    }
     addEffect(layer.id, kind).then(onMutated).catch((e) => setErr(refusalText(e)));
   };
 
@@ -150,8 +164,19 @@ export function EffectsSection({ layer, catalog, tInLayerUs, playheadInSpan, onM
         </>
       )}
       <div className="prop-effect-add">
-        <EffectPicker catalog={catalog} onPick={add} disabled={readOnly || catalog.length === 0} />
+        <EffectPicker catalog={choices} onPick={add} disabled={readOnly || choices.length === 0} />
       </div>
+      {tracking && !readOnly && clip && media?.available && comp && (
+        <MotionMaskDialog
+          layer={layer}
+          clip={clip}
+          path={media.path}
+          num={comp.fps_num}
+          den={comp.fps_den}
+          onMutated={onMutated}
+          close={() => setTracking(false)}
+        />
+      )}
       {err && <p className="settings-error">{err}</p>}
     </section>
   );
