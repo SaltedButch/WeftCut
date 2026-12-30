@@ -2,7 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { addEffect, type LayerSummary, type VideoClipView } from '../ipc'
-import { useProjectSummary } from '../state/projectStore'
+import { refreshProjectStore, useProjectStore, useProjectSummary } from '../state/projectStore'
+import { seekLocalUs } from '../state/playheadProjection'
+import { transportPause, usePlaybackStore } from '../state/playbackStore'
+import { useAppSettingsStore } from '../settings/appSettingsStore'
+import { notify } from '../pack/packJobs'
+import { refusalText } from '../errors/tryMutate'
 import { frameIndexRound, timeUsAtFrame } from '../frames'
 import { createGpu } from './gpu'
 import { follow } from './tracker'
@@ -65,6 +70,8 @@ function Editor({
   const canvas = useRef<HTMLCanvasElement>(null)
   const [error, setError] = useState('')
   const [job, setJob] = useState<'tracking' | 'saving' | null>(null)
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const saving = useRef(false)
   const [progress, setProgress] = useState(0)
   const [action, setAction] = useState<'correct' | Span | null>(null)
   const [mode, setMode] = useState('auto')
@@ -151,13 +158,13 @@ function Editor({
     paint(index)
   }, [player.ready, show, color, pad, index, trackState, correcting, job])
 
-  async function run(kind: 'tracking' | 'saving', fn: () => Promise<void>) {
+  async function runTracking(box: Box) {
     if (locked) return
-    setJob(kind)
+    setJob('tracking')
     setError('')
     cancelled.current = false
     try {
-      await fn()
+      await track(box)
     } catch (e) {
       if (!cancelled.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -273,6 +280,56 @@ function Editor({
     setError('')
   }
 
+  async function applyMask() {
+    if (!trackState || saving.current || (!pendingId && (!checked || !canApply))) return
+    saving.current = true
+    setJob('saving')
+    setError('')
+    let id = pendingId
+    try {
+      // Once the command has returned an id, retries only refresh the project.
+      const params = maskTracks(trackState.results, times, source.width, source.height, pad, color)
+      if (!id) {
+        id = await addEffect(layer.id, 'motionMask', params)
+        setPendingId(id)
+        await onMutated()
+      }
+      const findMask = () => useProjectStore.getState().layerById.get(layer.id)?.effects
+        .find((effect) => effect.id === id && effect.kind === 'motionMask')
+      if (pendingId || !findMask()) await refreshProjectStore()
+      const effect = findMask()
+      if (!effect?.enabled || Object.entries(params).some(([name, expected]) => {
+        const actual = effect.params[name]
+        if (!actual || actual.mode !== expected.mode) return true
+        if (expected.mode === 'Static') return actual.value !== expected.value
+        if (actual.mode !== 'Keyframed' || actual.value.length !== expected.value.length) return true
+        return expected.value.some((key, i) => {
+          const saved = actual.value[i]
+          return !saved || saved.t_us !== key.t_us || saved.value !== key.value
+        })
+      })) throw Error(label('unverified'))
+
+      const compId = useProjectStore.getState().compositionIdByLayerId.get(layer.id)
+      const frame = current && current !== 'absent' ? index
+        : trackState.results.findIndex((r) => !!r && r !== 'absent')
+      if (compId && frame >= 0) {
+        if (usePlaybackStore.getState().requestedPlaying) transportPause()
+        seekLocalUs(compId, layer.t_start_us + times[frame]!)
+      }
+      const enabled = useAppSettingsStore.getState().settings.preview_effects_enabled
+      notify({
+        id: 'motion-mask-' + id, outcome: 'ok', title: label('added'),
+        body: enabled ? label('checkPreview') : label('previewOff'),
+      })
+      close()
+    } catch (e) {
+      setError((id ? label('refreshFailed') : label('saveFailed')) + ' ' + refusalText(e))
+    } finally {
+      saving.current = false
+      setJob(null)
+    }
+  }
+
   function jump(direction: number) {
     const next = direction > 0
       ? gaps.find((g) => g.from > index) ?? gaps[0]
@@ -305,7 +362,7 @@ function Editor({
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (busy || correcting || origin.current || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+        if (busy || pendingId || correcting || origin.current || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault()
           seek((target ?? index) + (e.key === 'ArrowLeft' ? -1 : 1))
@@ -317,6 +374,12 @@ function Editor({
         <span>{index + 1} / {count} · {((times[index] ?? 0) / 1e6).toFixed(2)} s</span>
         <button disabled={job === 'saving'} aria-label={label('close')} onClick={close}>×</button>
       </header>
+      {pendingId ? <div className="motion-receipt">
+        {job === 'saving' ? <p role="status">{label('saving')}</p> : <>
+          <p role="alert">{error}</p>
+          <button onClick={() => void applyMask()}>{label('retryRefresh')}</button>
+        </>}
+      </div> : <>
       <canvas
         ref={canvas}
         className={canDraw ? 'motion-draw' : ''}
@@ -338,7 +401,7 @@ function Editor({
           if (!origin.current || !e.isPrimary) return
           const box = selection(e)
           origin.current = null
-          if (canDraw && box.width >= 6 && box.height >= 6) void run('tracking', () => track(box))
+          if (canDraw && box.width >= 6 && box.height >= 6) void runTracking(box)
           else paint(index)
         }}
       />
@@ -363,7 +426,7 @@ function Editor({
           <button disabled={locked || !!action || !gaps.length} onClick={() => jump(1)}>{label('next')} ({gaps.length})</button>
         </>}
       </div>
-      <p role="status">{error || player.error || status}</p>
+      <p role="status">{player.error || (!trackState && error) || status}</p>
       <div className="motion-actions">
         {job === 'tracking' ? (
           <button onClick={() => { cancelled.current = true }}>{label('stop')}</button>
@@ -442,16 +505,15 @@ function Editor({
             onChange={(e) => setChecked(e.target.checked)} />
           {label('checked')}
         </label>
-        {gaps.length > 0 && <span>{label('remaining')} · {gaps.length}</span>}
+        {error && <strong role="alert">{error}</strong>}
+        {gaps.length > 0 ? <span>{label('remaining')} · {gaps.length}</span>
+          : playing ? <span>{label('pauseFirst')}</span>
+          : canApply && !checked ? <span>{label('reviewFirst')}</span> : null}
         <button className="motion-save" disabled={!checked || !canApply}
-          onClick={() => void run('saving', async () => {
-            await addEffect(layer.id, 'motionMask',
-              maskTracks(trackState.results, times, source.width, source.height, pad, color))
-            close()
-            await onMutated()
-          })}
-        >{label('apply')}</button>
+          onClick={() => void applyMask()}
+        >{label(job === 'saving' ? 'saving' : 'apply')}</button>
       </div>}
+      </>}
     </dialog>
   )
 }

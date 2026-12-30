@@ -80,6 +80,11 @@
 .motion-editor button:enabled:hover {
   filter: brightness(1.25);
 }
+.motion-editor [role="alert"] {
+  color: #ffb4aa;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
 .motion-editor input {
   accent-color: #7eecc4;
 }
